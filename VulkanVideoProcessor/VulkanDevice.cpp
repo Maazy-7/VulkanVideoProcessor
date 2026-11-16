@@ -1,13 +1,21 @@
 #include "VulkanDevice.h"
 
-PFN_vkCreateAccelerationStructureKHR RayTracingFunctions::m_vkCreateAccelerationStructureKHR = nullptr;
-PFN_vkDestroyAccelerationStructureKHR RayTracingFunctions::m_vkDestroyAccelerationStructureKHR = nullptr;
-PFN_vkGetAccelerationStructureBuildSizesKHR RayTracingFunctions::m_vkGetAccelerationStructureBuildSizesKHR = nullptr;
-PFN_vkGetAccelerationStructureDeviceAddressKHR RayTracingFunctions::m_vkGetAccelerationStructureDeviceAddressKHR = nullptr;
-PFN_vkCmdBuildAccelerationStructuresKHR RayTracingFunctions::m_vkCmdBuildAccelerationStructuresKHR = nullptr;
-PFN_vkCreateRayTracingPipelinesKHR RayTracingFunctions::m_vkCreateRayTracingPipelinesKHR = nullptr;
-PFN_vkGetRayTracingShaderGroupHandlesKHR RayTracingFunctions::m_vkGetRayTracingShaderGroupHandlesKHR = nullptr;
-PFN_vkCmdTraceRaysKHR RayTracingFunctions::m_vkCmdTraceRaysKHR = nullptr;
+PFN_vkGetPhysicalDeviceVideoCapabilitiesKHR VulkanVideoFunctions::m_vkGetPhysicalDeviceVideoCapabilitiesKHR = nullptr;
+PFN_vkGetPhysicalDeviceVideoFormatPropertiesKHR VulkanVideoFunctions::m_vkGetPhysicalDeviceVideoFormatPropertiesKHR = nullptr;
+PFN_vkGetPhysicalDeviceVideoEncodeQualityLevelPropertiesKHR VulkanVideoFunctions::m_vkGetPhysicalDeviceVideoEncodeQualityLevelPropertiesKHR = nullptr;
+
+PFN_vkCreateVideoSessionKHR VulkanVideoFunctions::m_vkCreateVideoSessionKHR = nullptr;
+PFN_vkDestroyVideoSessionKHR VulkanVideoFunctions::m_vkDestroyVideoSessionKHR = nullptr;
+PFN_vkGetVideoSessionMemoryRequirementsKHR VulkanVideoFunctions::m_vkGetVideoSessionMemoryRequirementsKHR = nullptr;
+PFN_vkBindVideoSessionMemoryKHR VulkanVideoFunctions::m_vkBindVideoSessionMemoryKHR = nullptr;
+PFN_vkCreateVideoSessionParametersKHR VulkanVideoFunctions::m_vkCreateVideoSessionParametersKHR = nullptr;
+PFN_vkUpdateVideoSessionParametersKHR VulkanVideoFunctions::m_vkUpdateVideoSessionParametersKHR = nullptr;
+PFN_vkDestroyVideoSessionParametersKHR VulkanVideoFunctions::m_vkDestroyVideoSessionParametersKHR = nullptr;
+PFN_vkCmdBeginVideoCodingKHR VulkanVideoFunctions::m_vkCmdBeginVideoCodingKHR = nullptr;
+PFN_vkCmdControlVideoCodingKHR VulkanVideoFunctions::m_vkCmdControlVideoCodingKHR = nullptr;
+PFN_vkCmdEndVideoCodingKHR VulkanVideoFunctions::m_vkCmdEndVideoCodingKHR = nullptr;
+PFN_vkCmdDecodeVideoKHR VulkanVideoFunctions::m_vkCmdDecodeVideoKHR = nullptr;
+PFN_vkCmdEncodeVideoKHR VulkanVideoFunctions::m_vkCmdEncodeVideoKHR = nullptr;
 
 VulkanDevice::VulkanDevice(Window& window) 
 	:m_window(window)
@@ -17,9 +25,9 @@ VulkanDevice::VulkanDevice(Window& window)
 	createSurface();
 	pickPhysicalDevice();
 	createDevice();
+	loadVulkanVideoFunctions();
 	createCommandPool();
 	createSamplers();
-	loadRayTracingFunctions();
 }
 
 VulkanDevice::VulkanDevice(Window& window, bool useIgpu)
@@ -30,9 +38,9 @@ VulkanDevice::VulkanDevice(Window& window, bool useIgpu)
 	createSurface();
 	pickPhysicalDevice();
 	createDevice();
+	loadVulkanVideoFunctions();
 	createCommandPool();
 	createSamplers();
-	loadRayTracingFunctions();
 }
 
 VulkanDevice::~VulkanDevice() 
@@ -219,23 +227,220 @@ VkFormat VulkanDevice::findDepthFormat() const
 	);
 }
 
-QueueFamilyIndices VulkanDevice::findQueueIndices(VkPhysicalDevice device) 
+QueueFamilyIndices VulkanDevice::findQueueIndices(VkPhysicalDevice device)
 {
-	uint32_t qFamPropertyCount;
-	vkGetPhysicalDeviceQueueFamilyProperties(device, &qFamPropertyCount, nullptr);
-	std::vector<VkQueueFamilyProperties> qFamProperties(qFamPropertyCount);
-	vkGetPhysicalDeviceQueueFamilyProperties(device, &qFamPropertyCount, qFamProperties.data());
-	
-	QueueFamilyIndices res;
-	for (uint32_t i = 0; i < qFamPropertyCount; i++) 
+	uint32_t qFamPropertyCount = 0;
+
+	vkGetPhysicalDeviceQueueFamilyProperties2(device, &qFamPropertyCount, nullptr);
+
+	std::vector<VkQueueFamilyProperties2> qFamProperties(qFamPropertyCount);
+	std::vector<VkQueueFamilyVideoPropertiesKHR> videoProperties(qFamPropertyCount);
+
+	// Initialize the structures and their pNext chains.
+	for (uint32_t i = 0; i < qFamPropertyCount; i++)
 	{
-		if (qFamProperties[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) { res.m_graphicsQueue = i; }
-		VkBool32 presRes;
-		vkGetPhysicalDeviceSurfaceSupportKHR(device, i, m_vkSurfaceKHR, &presRes);
-		if (presRes) { res.m_presentQueue = i; }
-		if (res.isComplete()) { break; }
+		qFamProperties[i].sType = VK_STRUCTURE_TYPE_QUEUE_FAMILY_PROPERTIES_2;
+
+		qFamProperties[i].pNext = &videoProperties[i];
+
+		videoProperties[i].sType = VK_STRUCTURE_TYPE_QUEUE_FAMILY_VIDEO_PROPERTIES_KHR;
+
+		videoProperties[i].pNext = nullptr;
 	}
+
+	vkGetPhysicalDeviceQueueFamilyProperties2(device, &qFamPropertyCount, qFamProperties.data());
+
+	QueueFamilyIndices res;
+
+	for (uint32_t i = 0; i < qFamPropertyCount; i++)
+	{
+		VkQueueFamilyProperties& queueProperties = qFamProperties[i].queueFamilyProperties;
+
+		VkQueueFamilyVideoPropertiesKHR& videoProps = videoProperties[i];
+
+		//Graphics queue
+		if (queueProperties.queueFlags & VK_QUEUE_GRAPHICS_BIT)
+		{
+			if (!res.m_graphicsQueue.has_value()) { res.m_graphicsQueue = i; }
+		}
+
+		//Presentation queue
+		VkBool32 presentSupport = VK_FALSE;
+
+		vkGetPhysicalDeviceSurfaceSupportKHR(device, i, m_vkSurfaceKHR, &presentSupport);
+
+		if (presentSupport && !res.m_presentQueue.has_value())
+		{
+			res.m_presentQueue = i;
+		}
+
+		//H.264 video decode queue
+		bool supportsVideoDecode = queueProperties.queueFlags & VK_QUEUE_VIDEO_DECODE_BIT_KHR;
+
+		bool supportsH264Decode = videoProps.videoCodecOperations & VK_VIDEO_CODEC_OPERATION_DECODE_H264_BIT_KHR;
+
+		if (supportsVideoDecode && supportsH264Decode && !res.m_videoDecodeQueue.has_value())
+		{
+			res.m_videoDecodeQueue = i;
+		}
+		/*std::cout << "Queue Family " << i << '\n';
+
+		std::cout << "Queue Count: "
+			<< queueProperties.queueCount << '\n';
+
+		std::cout << "Queue Flags: "
+			<< queueProperties.queueFlags << '\n';
+
+		std::cout << "Video Codec Operations: "
+			<< videoProps.videoCodecOperations << '\n';*/
+	}
+	m_queueFamilyIndices = res;
 	return res;
+}
+
+bool VulkanDevice::checkDeviceExtensionSupport(VkPhysicalDevice device, const std::vector<const char*>& requiredExtensions) const
+{
+	uint32_t extensionCount = 0;
+
+	vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCount, nullptr);
+
+	std::vector<VkExtensionProperties> availableExtensions(extensionCount);
+
+	vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCount, availableExtensions.data());
+
+	std::set<std::string> required(requiredExtensions.begin(), requiredExtensions.end());
+
+	for (const auto& extension : availableExtensions)
+	{
+		required.erase(extension.extensionName);
+	}
+
+	return required.empty();
+}
+
+void VulkanDevice::queryH264DecodeCapabilities(VkVideoDecodeH264ProfileInfoKHR& h264Profile, VkVideoProfileInfoKHR& videoProfile, 
+	VkVideoDecodeCapabilitiesKHR& decodeCapabilities, VkVideoCapabilitiesKHR& videoCapabilities) const
+{
+	//h.264 specific profile information
+	h264Profile.sType = VK_STRUCTURE_TYPE_VIDEO_DECODE_H264_PROFILE_INFO_KHR;
+	h264Profile.stdProfileIdc = STD_VIDEO_H264_PROFILE_IDC_BASELINE;
+	h264Profile.pictureLayout = VK_VIDEO_DECODE_H264_PICTURE_LAYOUT_PROGRESSIVE_KHR;
+
+	//general video profile information
+	videoProfile.sType = VK_STRUCTURE_TYPE_VIDEO_PROFILE_INFO_KHR;
+	videoProfile.videoCodecOperation = VK_VIDEO_CODEC_OPERATION_DECODE_H264_BIT_KHR;
+	videoProfile.chromaSubsampling = VK_VIDEO_CHROMA_SUBSAMPLING_420_BIT_KHR;
+	videoProfile.lumaBitDepth = VK_VIDEO_COMPONENT_BIT_DEPTH_8_BIT_KHR;
+	videoProfile.chromaBitDepth = VK_VIDEO_COMPONENT_BIT_DEPTH_8_BIT_KHR;
+	videoProfile.pNext = &h264Profile;
+
+	VkVideoDecodeH264CapabilitiesKHR h264DecodeCapabilities{};
+	h264DecodeCapabilities.sType = VK_STRUCTURE_TYPE_VIDEO_DECODE_H264_CAPABILITIES_KHR;
+
+	//decode specific capabilities
+	decodeCapabilities.sType = VK_STRUCTURE_TYPE_VIDEO_DECODE_CAPABILITIES_KHR;
+	decodeCapabilities.pNext = &h264DecodeCapabilities;
+
+	//general video capabilities
+	videoCapabilities.sType = VK_STRUCTURE_TYPE_VIDEO_CAPABILITIES_KHR;
+	videoCapabilities.pNext = &decodeCapabilities;
+
+	VkResult result = VulkanVideoFunctions::m_vkGetPhysicalDeviceVideoCapabilitiesKHR(m_vkPhysicalDevice, &videoProfile, &videoCapabilities);
+
+	if (result != VK_SUCCESS)
+	{
+		throw std::runtime_error("Failed to query H.264 video capabilities: " + std::to_string(result));
+	}
+
+	
+	
+	//queryH264DecodeFormats(videoProfile);
+	//print capabilities
+	/*std::cout << "\n===== H.264 Decode Capabilities =====\n";
+
+	std::cout << "Minimum coded extent: "
+		<< videoCapabilities.minCodedExtent.width << " x "
+		<< videoCapabilities.minCodedExtent.height << '\n';
+
+	std::cout << "Maximum coded extent: "
+		<< videoCapabilities.maxCodedExtent.width << " x "
+		<< videoCapabilities.maxCodedExtent.height << '\n';
+
+	std::cout << "Picture access granularity: "
+		<< videoCapabilities.pictureAccessGranularity.width << " x "
+		<< videoCapabilities.pictureAccessGranularity.height << '\n';
+
+	std::cout << "Minimum bitstream buffer offset alignment: "
+		<< videoCapabilities.minBitstreamBufferOffsetAlignment << '\n';
+
+	std::cout << "Minimum bitstream buffer size alignment: "
+		<< videoCapabilities.minBitstreamBufferSizeAlignment << '\n';
+
+	std::cout << "Maximum DPB slots: "
+		<< videoCapabilities.maxDpbSlots << '\n';
+
+	std::cout << "Maximum active reference pictures: "
+		<< videoCapabilities.maxActiveReferencePictures << '\n';
+
+	std::cout << "Decode capability flags: "
+		<< decodeCapabilities.flags << '\n';
+
+	std::cout << "=====================================\n";*/
+}
+
+void VulkanDevice::queryH264DecodeFormats(const VkVideoProfileInfoKHR& videoProfile) const
+{
+	VkVideoProfileListInfoKHR profileList{};
+	profileList.sType = VK_STRUCTURE_TYPE_VIDEO_PROFILE_LIST_INFO_KHR;
+	profileList.profileCount = 1;
+	profileList.pProfiles = &videoProfile;
+
+	VkPhysicalDeviceVideoFormatInfoKHR formatInfo{};
+	formatInfo.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VIDEO_FORMAT_INFO_KHR;
+	formatInfo.pNext = &profileList;
+	formatInfo.imageUsage = VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR;//query decode output format
+
+	uint32_t formatCount = 0;
+	VkResult result = VulkanVideoFunctions::m_vkGetPhysicalDeviceVideoFormatPropertiesKHR(m_vkPhysicalDevice, &formatInfo, &formatCount, nullptr);
+
+	if (result != VK_SUCCESS || formatCount == 0)
+	{
+		std::cout << "Failed to query decode output formats: " << result << '\n';
+		return;
+	}
+
+	std::vector<VkVideoFormatPropertiesKHR> formats(formatCount);
+
+	for (auto& format : formats)
+	{
+		format.sType = VK_STRUCTURE_TYPE_VIDEO_FORMAT_PROPERTIES_KHR;
+	}
+
+	result = VulkanVideoFunctions::m_vkGetPhysicalDeviceVideoFormatPropertiesKHR(m_vkPhysicalDevice, &formatInfo, &formatCount, formats.data());
+
+	if (result != VK_SUCCESS)
+	{
+		std::cout << "Failed to retrieve decode output formats: " << result << '\n';
+		return;
+	}
+
+	/*std::cout << "\n===== H.264 Decode Output Formats =====\n";
+
+	for (const auto& format : formats)
+	{
+		std::cout << "Format: " << format.format << '\n';
+		std::cout << "Image Type: " << format.imageType << '\n';
+		std::cout << "Image Tiling: " << format.imageTiling << '\n';
+		std::cout << "Image Usage Flags: " << format.imageUsageFlags << '\n';
+		std::cout << "Image Create Flags: " << format.imageCreateFlags << '\n';
+		std::cout << "Component Mapping: "
+			<< format.componentMapping.r << ", "
+			<< format.componentMapping.g << ", "
+			<< format.componentMapping.b << ", "
+			<< format.componentMapping.a << '\n';
+	}
+
+	std::cout << "=======================================\n";*/
 }
 
 void VulkanDevice::pickPhysicalDevice() 
@@ -248,10 +453,18 @@ void VulkanDevice::pickPhysicalDevice()
 	VkPhysicalDeviceProperties devProperties;//used to pick the discrete gpu if found
 	for (VkPhysicalDevice dev : devices) 
 	{
-		vkGetPhysicalDeviceProperties(dev, &devProperties);
-		//best case: to select suitable device that is also the discrete gpu
-		bool suitableGPU = findQueueIndices(dev).isComplete();
+		//check required extensions.
+		if (!checkDeviceExtensionSupport(dev, m_deviceExtensions)) { continue; }
+
+		QueueFamilyIndices indices = findQueueIndices(dev);
+
+		bool suitableGPU = indices.isComplete() && indices.hasVideoDecode();
+
+		if (!suitableGPU) { continue; }
 		
+		vkGetPhysicalDeviceProperties(dev, &devProperties);
+
+		//best case: to select suitable device that is also the discrete gpu
 		if (m_useIgpu && suitableGPU) 
 		{
 			if (devProperties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) 
@@ -285,7 +498,9 @@ void VulkanDevice::createDevice()
 	QueueFamilyIndices qfamInds = findQueueIndices();
 	float qPriority = 1.f;
 	//set ensures same queue index isn't iterated over twice
-	std::set<uint32_t> queueFamilies = {qfamInds.m_graphicsQueue.value(), qfamInds.m_presentQueue.value()};
+	std::set<uint32_t> queueFamilies = { qfamInds.m_graphicsQueue.value(), qfamInds.m_presentQueue.value() };
+	if (qfamInds.hasVideoDecode()) { queueFamilies.insert(qfamInds.m_videoDecodeQueue.value()); }
+	
 	std::vector<VkDeviceQueueCreateInfo> qCreateInfo;
 	for (uint32_t f : queueFamilies) 
 	{
@@ -297,95 +512,9 @@ void VulkanDevice::createDevice()
 		qCreateInfo.push_back(qCrInfo);
 	}
 
-	//enabling buffer device address and descriptor indexing
-	VkPhysicalDeviceVulkan12Features vkDevice12Features{};
-	vkDevice12Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
-	vkDevice12Features.bufferDeviceAddress = VK_TRUE;
-	vkDevice12Features.runtimeDescriptorArray = VK_TRUE;
-	vkDevice12Features.descriptorBindingVariableDescriptorCount = VK_TRUE;
-	vkDevice12Features.descriptorBindingPartiallyBound = VK_TRUE;
-	vkDevice12Features.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
-	vkDevice12Features.shaderUniformBufferArrayNonUniformIndexing = VK_TRUE;
-	vkDevice12Features.shaderStorageBufferArrayNonUniformIndexing = VK_TRUE;
-	vkDevice12Features.descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
-	vkDevice12Features.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
-	vkDevice12Features.descriptorBindingStorageBufferUpdateAfterBind = VK_TRUE;
-
-	//enabling dynamic rendering and synchronization2
-	VkPhysicalDeviceVulkan13Features vkDevice13Features = {};
-	vkDevice13Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
-	vkDevice13Features.dynamicRendering = VK_TRUE;
-	vkDevice13Features.synchronization2 = VK_TRUE;
-	vkDevice13Features.pNext = &vkDevice12Features;
-
 	//enabling anisotropic filtering
 	VkPhysicalDeviceFeatures physicalDeviceFeatures{};
 	physicalDeviceFeatures.samplerAnisotropy = VK_TRUE;
-	physicalDeviceFeatures.shaderInt64 = VK_TRUE;
-
-	VkPhysicalDeviceFeatures2 physicalDeviceFeatures2{};
-	physicalDeviceFeatures2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-	physicalDeviceFeatures2.features = physicalDeviceFeatures;
-	physicalDeviceFeatures2.pNext = &vkDevice13Features;
-
-	VkPhysicalDeviceMultiviewFeatures physicalDeviceMultiviewFeatures{};
-	physicalDeviceMultiviewFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_FEATURES;
-	physicalDeviceMultiviewFeatures.multiview = VK_TRUE;
-	physicalDeviceMultiviewFeatures.pNext = &physicalDeviceFeatures2;
-
-	//checking and enabling ray tracing features
-	VkPhysicalDeviceAccelerationStructurePropertiesKHR accelerationStructureProperties{};
-	accelerationStructureProperties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR;
-
-	VkPhysicalDeviceRayTracingPipelinePropertiesKHR rtPipelineProperties{};
-	rtPipelineProperties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR;
-	rtPipelineProperties.pNext = &accelerationStructureProperties;
-
-	VkPhysicalDeviceProperties2 physcialDeviceProperties2{};
-	physcialDeviceProperties2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
-	physcialDeviceProperties2.pNext = &rtPipelineProperties;
-
-	vkGetPhysicalDeviceProperties2(m_vkPhysicalDevice, &physcialDeviceProperties2);
-
-	m_vkPhysicalDeviceRTPiplineProperties = rtPipelineProperties;
-	m_vkPhysicalDeviceAccelerationProperties = accelerationStructureProperties;
-
-	VkPhysicalDeviceRayTracingPipelineFeaturesKHR rtPipelineFeatures{};
-	rtPipelineFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR;
-
-	VkPhysicalDeviceAccelerationStructureFeaturesKHR accelerationStructureFeatures{};
-	accelerationStructureFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
-	accelerationStructureFeatures.pNext = &rtPipelineFeatures;
-
-	VkPhysicalDeviceFeatures2 physicalDeviceFeatures2_forRayTracing{};//seperate struct made for physical device features 2 for checking ray tracing capability
-	physicalDeviceFeatures2_forRayTracing.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-	physicalDeviceFeatures2_forRayTracing.pNext = &accelerationStructureFeatures;
-
-	vkGetPhysicalDeviceFeatures2(m_vkPhysicalDevice, &physicalDeviceFeatures2_forRayTracing);
-
-	//enable ray tracing if supported and link chains to ones use in device create info
-	if (rtPipelineFeatures.rayTracingPipeline == VK_TRUE || accelerationStructureFeatures.accelerationStructure == VK_TRUE)
-	{
-		m_deviceExtensions.emplace_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
-		m_deviceExtensions.emplace_back(VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME);
-		m_deviceExtensions.emplace_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
-		m_deviceExtensions.emplace_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
-
-		VkPhysicalDeviceRayTracingPipelineFeaturesKHR enabledRayTracingPipelineFeatures{};
-		enabledRayTracingPipelineFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR;
-		enabledRayTracingPipelineFeatures.rayTracingPipeline = VK_TRUE;
-		
-		VkPhysicalDeviceAccelerationStructureFeaturesKHR enabledAccelerationStructureFeatures{};
-		enabledAccelerationStructureFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
-		enabledAccelerationStructureFeatures.accelerationStructure = VK_TRUE;
-		enabledAccelerationStructureFeatures.pNext = &enabledRayTracingPipelineFeatures;
-
-		//changing pNext chain to include ray tracing, multiview -> accel structs -> rt pipeline -> vulkan_1_3 features -> ...
-		physicalDeviceMultiviewFeatures.pNext = &enabledAccelerationStructureFeatures;
-		enabledRayTracingPipelineFeatures.pNext = &physicalDeviceFeatures2;
-	}
-	//current chain
-	//createinfo -> multiview -> (if ray tracing then rt structs) -> physical device features 2 -> vkdevice 13 features -> vkdevice 12 features
 
 	VkDeviceCreateInfo devCreateInfo = {};
 	devCreateInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
@@ -393,13 +522,14 @@ void VulkanDevice::createDevice()
 	devCreateInfo.pQueueCreateInfos = qCreateInfo.data();
 	devCreateInfo.enabledExtensionCount = static_cast<uint32_t>(m_deviceExtensions.size());
 	devCreateInfo.ppEnabledExtensionNames = m_deviceExtensions.data();
-	devCreateInfo.pNext = &physicalDeviceMultiviewFeatures;
+	devCreateInfo.pNext = &physicalDeviceFeatures;
 	if (vkCreateDevice(m_vkPhysicalDevice, &devCreateInfo, nullptr, &m_vkDevice) != VK_SUCCESS) 
 	{
 		throw std::runtime_error("Failed to create Vulkan device");
 	}
 	vkGetDeviceQueue(m_vkDevice, qfamInds.m_graphicsQueue.value(), 0, &m_graphicsQueue);
 	vkGetDeviceQueue(m_vkDevice, qfamInds.m_presentQueue.value(), 0, &m_presentQueue);
+	if (qfamInds.hasVideoDecode()) { vkGetDeviceQueue(m_vkDevice, qfamInds.m_videoDecodeQueue.value(), 0, &m_videoDecodeQueue); }
 }
 
 void VulkanDevice::createCommandPool()
@@ -461,16 +591,41 @@ void VulkanDevice::createSamplers()
 	m_vkSamplers.push_back(shadowMapSampler);
 }
 
-void VulkanDevice::loadRayTracingFunctions()
+void VulkanDevice::loadVulkanVideoFunctions()
 {
-	RayTracingFunctions::m_vkCreateAccelerationStructureKHR = (PFN_vkCreateAccelerationStructureKHR)vkGetDeviceProcAddr(m_vkDevice, "vkCreateAccelerationStructureKHR");
-	RayTracingFunctions::m_vkDestroyAccelerationStructureKHR = (PFN_vkDestroyAccelerationStructureKHR)vkGetDeviceProcAddr(m_vkDevice, "vkDestroyAccelerationStructureKHR");
-	RayTracingFunctions::m_vkGetAccelerationStructureBuildSizesKHR = (PFN_vkGetAccelerationStructureBuildSizesKHR)vkGetDeviceProcAddr(m_vkDevice, "vkGetAccelerationStructureBuildSizesKHR");
-	RayTracingFunctions::m_vkGetAccelerationStructureDeviceAddressKHR = (PFN_vkGetAccelerationStructureDeviceAddressKHR)vkGetDeviceProcAddr(m_vkDevice, "vkGetAccelerationStructureDeviceAddressKHR");
-	RayTracingFunctions::m_vkCmdBuildAccelerationStructuresKHR = (PFN_vkCmdBuildAccelerationStructuresKHR)vkGetDeviceProcAddr(m_vkDevice, "vkCmdBuildAccelerationStructuresKHR");
-	RayTracingFunctions::m_vkCreateRayTracingPipelinesKHR = (PFN_vkCreateRayTracingPipelinesKHR)vkGetDeviceProcAddr(m_vkDevice, "vkCreateRayTracingPipelinesKHR");
-	RayTracingFunctions::m_vkGetRayTracingShaderGroupHandlesKHR = (PFN_vkGetRayTracingShaderGroupHandlesKHR)vkGetDeviceProcAddr(m_vkDevice, "vkGetRayTracingShaderGroupHandlesKHR");
-	RayTracingFunctions::m_vkCmdTraceRaysKHR = (PFN_vkCmdTraceRaysKHR)vkGetDeviceProcAddr(m_vkDevice, "vkCmdTraceRaysKHR");
+	//loaded using physcial device
+	VulkanVideoFunctions::m_vkGetPhysicalDeviceVideoCapabilitiesKHR =
+		(PFN_vkGetPhysicalDeviceVideoCapabilitiesKHR)vkGetInstanceProcAddr(m_vkInstance, "vkGetPhysicalDeviceVideoCapabilitiesKHR");
+	VulkanVideoFunctions::m_vkGetPhysicalDeviceVideoFormatPropertiesKHR =
+		(PFN_vkGetPhysicalDeviceVideoFormatPropertiesKHR)vkGetInstanceProcAddr(m_vkInstance, "vkGetPhysicalDeviceVideoFormatPropertiesKHR");
+	VulkanVideoFunctions::m_vkGetPhysicalDeviceVideoEncodeQualityLevelPropertiesKHR =
+		(PFN_vkGetPhysicalDeviceVideoEncodeQualityLevelPropertiesKHR)vkGetInstanceProcAddr(m_vkInstance, "vkGetPhysicalDeviceVideoEncodeQualityLevelPropertiesKHR");
+	
+	//loaded using the logical device
+	VulkanVideoFunctions::m_vkCreateVideoSessionKHR =
+		(PFN_vkCreateVideoSessionKHR)vkGetDeviceProcAddr(m_vkDevice, "vkCreateVideoSessionKHR");
+	VulkanVideoFunctions::m_vkDestroyVideoSessionKHR =
+		(PFN_vkDestroyVideoSessionKHR)vkGetDeviceProcAddr(m_vkDevice, "vkDestroyVideoSessionKHR");
+	VulkanVideoFunctions::m_vkGetVideoSessionMemoryRequirementsKHR =
+		(PFN_vkGetVideoSessionMemoryRequirementsKHR)vkGetDeviceProcAddr(m_vkDevice, "vkGetVideoSessionMemoryRequirementsKHR");
+	VulkanVideoFunctions::m_vkBindVideoSessionMemoryKHR =
+		(PFN_vkBindVideoSessionMemoryKHR)vkGetDeviceProcAddr(m_vkDevice, "vkBindVideoSessionMemoryKHR");
+	VulkanVideoFunctions::m_vkCreateVideoSessionParametersKHR =
+		(PFN_vkCreateVideoSessionParametersKHR)vkGetDeviceProcAddr(m_vkDevice, "vkCreateVideoSessionParametersKHR");
+	VulkanVideoFunctions::m_vkUpdateVideoSessionParametersKHR =
+		(PFN_vkUpdateVideoSessionParametersKHR)vkGetDeviceProcAddr(m_vkDevice, "vkUpdateVideoSessionParametersKHR");
+	VulkanVideoFunctions::m_vkDestroyVideoSessionParametersKHR =
+		(PFN_vkDestroyVideoSessionParametersKHR)vkGetDeviceProcAddr(m_vkDevice, "vkDestroyVideoSessionParametersKHR");
+	VulkanVideoFunctions::m_vkCmdBeginVideoCodingKHR =
+		(PFN_vkCmdBeginVideoCodingKHR)vkGetDeviceProcAddr(m_vkDevice, "vkCmdBeginVideoCodingKHR");
+	VulkanVideoFunctions::m_vkCmdControlVideoCodingKHR =
+		(PFN_vkCmdControlVideoCodingKHR)vkGetDeviceProcAddr(m_vkDevice, "vkCmdControlVideoCodingKHR");
+	VulkanVideoFunctions::m_vkCmdEndVideoCodingKHR =
+		(PFN_vkCmdEndVideoCodingKHR)vkGetDeviceProcAddr(m_vkDevice, "vkCmdEndVideoCodingKHR");
+	VulkanVideoFunctions::m_vkCmdDecodeVideoKHR =
+		(PFN_vkCmdDecodeVideoKHR)vkGetDeviceProcAddr(m_vkDevice, "vkCmdDecodeVideoKHR");
+	VulkanVideoFunctions::m_vkCmdEncodeVideoKHR =
+		(PFN_vkCmdEncodeVideoKHR)vkGetDeviceProcAddr(m_vkDevice, "vkCmdEncodeVideoKHR");
 }
 
 SwapChainSupportDetails VulkanDevice::querySwapChainSupportDetails() const
@@ -507,13 +662,13 @@ VkSurfaceKHR VulkanDevice::getSurface() const { return m_vkSurfaceKHR; }
 float VulkanDevice::getAspect() const { return m_window.getAspect(); }
 VkQueue VulkanDevice::getGraphicsQueue() const { return m_graphicsQueue; }
 VkQueue VulkanDevice::getPresentQueue() const { return m_presentQueue; }
+VkQueue VulkanDevice::getVideoDecodeQueue() const { return m_videoDecodeQueue; }
+QueueFamilyIndices VulkanDevice::getQueueFamilyIndices() const { return m_queueFamilyIndices; }
 VkCommandPool VulkanDevice::getCommandPool() const { return m_vkCommandPool; }
 VkPhysicalDeviceProperties VulkanDevice::getPhysicalDeviceProperties() const { return m_vkPhysicalDeviceProperties; }
-VkPhysicalDeviceRayTracingPipelinePropertiesKHR VulkanDevice::getPhysicalDeviceRTPipelineProperties() const { return m_vkPhysicalDeviceRTPiplineProperties; }
-VkPhysicalDeviceAccelerationStructurePropertiesKHR VulkanDevice::getPhysicalDeviceAccelerationStructureProperties() const { return m_vkPhysicalDeviceAccelerationProperties; }
 void VulkanDevice::getWindowFrameBufferSize(int* width, int* height) const { glfwGetFramebufferSize(m_window.getWindow(), width, height); }
 
-uint32_t VulkanDevice::findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) 
+uint32_t VulkanDevice::findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties, VkMemoryPropertyFlags alternativeProperties)
 {
 	VkPhysicalDeviceMemoryProperties physicalDevMemProperties{};
 	vkGetPhysicalDeviceMemoryProperties(m_vkPhysicalDevice, &physicalDevMemProperties);
@@ -521,6 +676,14 @@ uint32_t VulkanDevice::findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags
 	for (uint32_t i = 0; i < physicalDevMemProperties.memoryTypeCount; i++) 
 	{
 		if (typeFilter & (1 << i) && (physicalDevMemProperties.memoryTypes[i].propertyFlags & properties) == properties)
+		{
+			return i;
+		}
+	}
+	//check alternative memory property
+	for (uint32_t i = 0; i < physicalDevMemProperties.memoryTypeCount; i++)
+	{
+		if (typeFilter & (1 << i) && (physicalDevMemProperties.memoryTypes[i].propertyFlags & alternativeProperties) == alternativeProperties)
 		{
 			return i;
 		}

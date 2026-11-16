@@ -30,20 +30,37 @@ struct QueueFamilyIndices
 {
 	std::optional<uint32_t> m_graphicsQueue;
 	std::optional<uint32_t> m_presentQueue;
+	
+	std::optional<uint32_t> m_videoDecodeQueue;
+	std::optional<uint32_t> m_videoEncodeQueue;
+
 	bool isComplete() const { return m_graphicsQueue.has_value() && m_presentQueue.has_value(); }
+
+	bool hasVideoDecode() const { return m_videoDecodeQueue.has_value(); }
+
+	bool hasVideoEncode() const { return m_videoEncodeQueue.has_value(); }
 };
 
-namespace RayTracingFunctions
+namespace VulkanVideoFunctions
 {
-	//ray tracing functions
-	extern PFN_vkCreateAccelerationStructureKHR m_vkCreateAccelerationStructureKHR;
-	extern PFN_vkDestroyAccelerationStructureKHR m_vkDestroyAccelerationStructureKHR;
-	extern PFN_vkGetAccelerationStructureBuildSizesKHR m_vkGetAccelerationStructureBuildSizesKHR;
-	extern PFN_vkGetAccelerationStructureDeviceAddressKHR m_vkGetAccelerationStructureDeviceAddressKHR;
-	extern PFN_vkCmdBuildAccelerationStructuresKHR m_vkCmdBuildAccelerationStructuresKHR;
-	extern PFN_vkCreateRayTracingPipelinesKHR m_vkCreateRayTracingPipelinesKHR;
-	extern PFN_vkGetRayTracingShaderGroupHandlesKHR m_vkGetRayTracingShaderGroupHandlesKHR;
-	extern PFN_vkCmdTraceRaysKHR m_vkCmdTraceRaysKHR;
+	//physical device
+	extern PFN_vkGetPhysicalDeviceVideoCapabilitiesKHR m_vkGetPhysicalDeviceVideoCapabilitiesKHR;
+	extern PFN_vkGetPhysicalDeviceVideoFormatPropertiesKHR m_vkGetPhysicalDeviceVideoFormatPropertiesKHR;
+	extern PFN_vkGetPhysicalDeviceVideoEncodeQualityLevelPropertiesKHR m_vkGetPhysicalDeviceVideoEncodeQualityLevelPropertiesKHR;
+
+	//logical device
+	extern PFN_vkCreateVideoSessionKHR m_vkCreateVideoSessionKHR;
+	extern PFN_vkDestroyVideoSessionKHR m_vkDestroyVideoSessionKHR;
+	extern PFN_vkGetVideoSessionMemoryRequirementsKHR m_vkGetVideoSessionMemoryRequirementsKHR;
+	extern PFN_vkBindVideoSessionMemoryKHR m_vkBindVideoSessionMemoryKHR;
+	extern PFN_vkCreateVideoSessionParametersKHR m_vkCreateVideoSessionParametersKHR;
+	extern PFN_vkUpdateVideoSessionParametersKHR m_vkUpdateVideoSessionParametersKHR;
+	extern PFN_vkDestroyVideoSessionParametersKHR m_vkDestroyVideoSessionParametersKHR;
+	extern PFN_vkCmdBeginVideoCodingKHR m_vkCmdBeginVideoCodingKHR;
+	extern PFN_vkCmdControlVideoCodingKHR m_vkCmdControlVideoCodingKHR;
+	extern PFN_vkCmdEndVideoCodingKHR m_vkCmdEndVideoCodingKHR;
+	extern PFN_vkCmdDecodeVideoKHR m_vkCmdDecodeVideoKHR;
+	extern PFN_vkCmdEncodeVideoKHR m_vkCmdEncodeVideoKHR;
 }
 
 class VulkanDevice
@@ -73,22 +90,27 @@ public:
 	float getAspect() const;
 	VkQueue getGraphicsQueue() const;
 	VkQueue getPresentQueue() const;
+	VkQueue getVideoDecodeQueue() const;
+	QueueFamilyIndices getQueueFamilyIndices() const;
 	VkCommandPool getCommandPool() const;
 	VkPhysicalDeviceProperties getPhysicalDeviceProperties() const;
-	VkPhysicalDeviceRayTracingPipelinePropertiesKHR getPhysicalDeviceRTPipelineProperties() const;
-	VkPhysicalDeviceAccelerationStructurePropertiesKHR getPhysicalDeviceAccelerationStructureProperties() const;
 	void getWindowFrameBufferSize(int* width, int* height) const;
-	uint32_t findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties);
+	uint32_t findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties, VkMemoryPropertyFlags alternativeProperties = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
 	[[nodiscard]] VkCommandBuffer beginSingleTimeCommands();
 	void endSingleTimeCommands(VkCommandBuffer commandBuffer);
 	bool getShader(const std::string& shaderPath, VkShaderModule& shaderOut);
 	void addShader(const std::string& shaderPath, VkShaderModule shader);
 	VkSampler getDefaultTextureSampler() const;
 	VkSampler getShadowMapSampler() const;
+	void queryH264DecodeCapabilities(VkVideoDecodeH264ProfileInfoKHR& h264Profile, VkVideoProfileInfoKHR& videoProfile,
+		VkVideoDecodeCapabilitiesKHR& decodeCapabilities, VkVideoCapabilitiesKHR& videoCapabilities) const;
 
 private:
 
 	QueueFamilyIndices findQueueIndices(VkPhysicalDevice dev);
+	bool checkDeviceExtensionSupport(VkPhysicalDevice device, const std::vector<const char*>& requiredExtensions) const;
+	
+	void queryH264DecodeFormats(const VkVideoProfileInfoKHR& videoProfile) const;
 
 	void createVkInstance();
 	void setupDebugMessenger();
@@ -97,7 +119,7 @@ private:
 	void createDevice();
 	void createCommandPool();
 	void createSamplers();
-	void loadRayTracingFunctions();
+	void loadVulkanVideoFunctions();
 
 	static VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
 		VkDebugUtilsMessageTypeFlagsEXT messageType,
@@ -109,19 +131,28 @@ private:
 	VkPhysicalDevice m_vkPhysicalDevice = VK_NULL_HANDLE;
 	VkDevice m_vkDevice;
 	VkPhysicalDeviceProperties m_vkPhysicalDeviceProperties;
-	VkPhysicalDeviceRayTracingPipelinePropertiesKHR m_vkPhysicalDeviceRTPiplineProperties;
-	VkPhysicalDeviceAccelerationStructurePropertiesKHR m_vkPhysicalDeviceAccelerationProperties;
 	Window& m_window;
 	VkSurfaceKHR m_vkSurfaceKHR;
 	VkQueue m_graphicsQueue;
 	VkQueue m_presentQueue;
+	VkQueue m_videoDecodeQueue;
+	QueueFamilyIndices m_queueFamilyIndices;
 	VkCommandPool m_vkCommandPool;
 
-	std::vector<const char*> m_deviceExtensions = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+	std::vector<const char*> m_deviceExtensions = { 
+		VK_KHR_SWAPCHAIN_EXTENSION_NAME,
+		
+		//vulkan Video
+		VK_KHR_VIDEO_QUEUE_EXTENSION_NAME,
+		VK_KHR_VIDEO_DECODE_QUEUE_EXTENSION_NAME,
+		VK_KHR_VIDEO_DECODE_H264_EXTENSION_NAME
+
+	};
 	std::unordered_map<std::string, VkShaderModule> m_shaderCache;
 	std::vector<VkSampler> m_vkSamplers;
 
 	//quick switch used to determine wether to use igpu or not
 	bool m_useIgpu = false;
 };
+
 
