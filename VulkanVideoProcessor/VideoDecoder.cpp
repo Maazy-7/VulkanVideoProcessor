@@ -8,18 +8,27 @@ VideoDecoder::VideoDecoder(VulkanDevice& device)
 	VkVideoDecodeH264ProfileInfoKHR h264Profile{};
 	VkVideoDecodeCapabilitiesKHR decodeCapabilities{};
 	VkVideoCapabilitiesKHR videoCapabilities{};
+	std::vector<VkVideoFormatPropertiesKHR> videoFormats;
 	m_vulkanDevice.queryH264DecodeCapabilities(h264Profile, videoProfile, decodeCapabilities, videoCapabilities);
+	
+	VkVideoProfileListInfoKHR profileListInfo{};
+	profileListInfo.sType = VK_STRUCTURE_TYPE_VIDEO_PROFILE_LIST_INFO_KHR;
+	profileListInfo.profileCount = 1;
+	profileListInfo.pProfiles = &videoProfile;
+	
+	m_vulkanDevice.queryH264DecodeFormats(videoProfile, profileListInfo, videoFormats);
+	VkVideoFormatPropertiesKHR selectedFormat = videoFormats[0];
 
 	VkVideoSessionCreateInfoKHR sessionCreateInfo{};
 	sessionCreateInfo.sType = VK_STRUCTURE_TYPE_VIDEO_SESSION_CREATE_INFO_KHR;
 	sessionCreateInfo.queueFamilyIndex = m_vulkanDevice.getQueueFamilyIndices().m_videoDecodeQueue.value();
 	sessionCreateInfo.flags = 0;
 	sessionCreateInfo.pVideoProfile = &videoProfile;
-	sessionCreateInfo.pictureFormat = VK_FORMAT_G8_B8R8_2PLANE_420_UNORM;
-	sessionCreateInfo.maxCodedExtent = { 1920, 1080 };
-	sessionCreateInfo.referencePictureFormat = VK_FORMAT_G8_B8R8_2PLANE_420_UNORM;
-	sessionCreateInfo.maxDpbSlots = 17;
-	sessionCreateInfo.maxActiveReferencePictures = 16;
+	sessionCreateInfo.pictureFormat = selectedFormat.format;
+	sessionCreateInfo.maxCodedExtent = videoCapabilities.maxCodedExtent;
+	sessionCreateInfo.referencePictureFormat = selectedFormat.format;
+	sessionCreateInfo.maxDpbSlots = videoCapabilities.maxDpbSlots;
+	sessionCreateInfo.maxActiveReferencePictures = videoCapabilities.maxActiveReferencePictures;
 	sessionCreateInfo.pStdHeaderVersion = &videoCapabilities.stdHeaderVersion;
 	sessionCreateInfo.pNext = nullptr;
 
@@ -28,6 +37,16 @@ VideoDecoder::VideoDecoder(VulkanDevice& device)
 	if (result != VK_SUCCESS)
 	{
 		throw std::runtime_error("Failed to create Vulkan Video session");
+	}
+
+	//1920 x 1088 res for now
+	m_outputImage.emplace(m_vulkanDevice, 1920, 1088, selectedFormat.format, selectedFormat.imageTiling,
+		VK_IMAGE_USAGE_VIDEO_DECODE_DST_BIT_KHR | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+		VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, selectedFormat.imageCreateFlags, &profileListInfo);
+	for (size_t i = 0; i < videoCapabilities.maxDpbSlots; i++)
+	{
+		m_dpbImages.emplace_back(m_vulkanDevice, 1920, 1088, selectedFormat.format, selectedFormat.imageTiling,
+			VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, selectedFormat.imageCreateFlags, &profileListInfo);
 	}
 }
 
