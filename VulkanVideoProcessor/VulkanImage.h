@@ -14,7 +14,7 @@ public:
 
 	VulkanImage(VulkanDevice& vulkanDevice, uint32_t width, uint32_t height, VkFormat format, 
 		VkImageTiling imgTilling, VkImageUsageFlags imgUsage, VkMemoryPropertyFlags memoryPropertyFlags, 
-		uint32_t mipLevels = 1);
+		VkImageCreateFlags imgCreateFlags, void* pNext = nullptr);
 	VulkanImage(VulkanDevice& vulkanDevice, uint32_t width, uint32_t height, VkFormat format,
 		VkImageTiling imgTilling, VkImageUsageFlags imgUsage, VkMemoryPropertyFlags memoryPropertyFlags, 
 		VkImageAspectFlagBits imgAspectFlags, bool useSampler = false, VkSampler sampler = VK_NULL_HANDLE);

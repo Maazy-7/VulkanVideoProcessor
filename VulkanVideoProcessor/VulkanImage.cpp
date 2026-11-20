@@ -16,7 +16,7 @@ VulkanImage::VulkanImage(VulkanImage&& other) noexcept
 }
 
 VulkanImage::VulkanImage(VulkanDevice& vulkanDevice, uint32_t width, uint32_t height, VkFormat format,
-	VkImageTiling imgTilling, VkImageUsageFlags imgUsage, VkMemoryPropertyFlags memoryPropertyFlags, uint32_t mipLevels)
+	VkImageTiling imgTilling, VkImageUsageFlags imgUsage, VkMemoryPropertyFlags memoryPropertyFlags, VkImageCreateFlags imgCreateFlags, void* pNext)
 	:m_vulkanDevice(vulkanDevice), m_vkFormat(format)
 {
 	//creating vk image
@@ -26,7 +26,7 @@ VulkanImage::VulkanImage(VulkanDevice& vulkanDevice, uint32_t width, uint32_t he
 	imgCreateInfo.extent.width = width;
 	imgCreateInfo.extent.height = height;
 	imgCreateInfo.extent.depth = 1;
-	imgCreateInfo.mipLevels = mipLevels;
+	imgCreateInfo.mipLevels = 1;
 	imgCreateInfo.arrayLayers = 1;
 	imgCreateInfo.format = format;
 	imgCreateInfo.tiling = imgTilling;
@@ -35,6 +35,7 @@ VulkanImage::VulkanImage(VulkanDevice& vulkanDevice, uint32_t width, uint32_t he
 	imgCreateInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 	imgCreateInfo.samples = VK_SAMPLE_COUNT_1_BIT;
 	imgCreateInfo.flags = 0;
+	imgCreateInfo.pNext = pNext;
 
 	if (vkCreateImage(m_vulkanDevice.getDevice(), &imgCreateInfo, nullptr, &m_vkImage) != VK_SUCCESS) 
 	{
@@ -64,7 +65,7 @@ VulkanImage::VulkanImage(VulkanDevice& vulkanDevice, uint32_t width, uint32_t he
 	imgViewCreateInfo.format = format;
 	imgViewCreateInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
 	imgViewCreateInfo.subresourceRange.baseMipLevel = 0;
-	imgViewCreateInfo.subresourceRange.levelCount = mipLevels;
+	imgViewCreateInfo.subresourceRange.levelCount = 1;
 	imgViewCreateInfo.subresourceRange.baseArrayLayer = 0;
 	imgViewCreateInfo.subresourceRange.layerCount = 1;
 
