@@ -388,16 +388,12 @@ void VulkanDevice::queryH264DecodeCapabilities(VkVideoDecodeH264ProfileInfoKHR& 
 	std::cout << "=====================================\n";*/
 }
 
-void VulkanDevice::queryH264DecodeFormats(const VkVideoProfileInfoKHR& videoProfile) const
+void VulkanDevice::queryH264DecodeFormats(const VkVideoProfileInfoKHR& videoProfile, VkVideoProfileListInfoKHR& profileListInfo, 
+	std::vector<VkVideoFormatPropertiesKHR>& videoFormats) const
 {
-	VkVideoProfileListInfoKHR profileList{};
-	profileList.sType = VK_STRUCTURE_TYPE_VIDEO_PROFILE_LIST_INFO_KHR;
-	profileList.profileCount = 1;
-	profileList.pProfiles = &videoProfile;
-
 	VkPhysicalDeviceVideoFormatInfoKHR formatInfo{};
 	formatInfo.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VIDEO_FORMAT_INFO_KHR;
-	formatInfo.pNext = &profileList;
+	formatInfo.pNext = &profileListInfo;
 	formatInfo.imageUsage = VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR;//query decode output format
 
 	uint32_t formatCount = 0;
@@ -423,7 +419,7 @@ void VulkanDevice::queryH264DecodeFormats(const VkVideoProfileInfoKHR& videoProf
 		std::cout << "Failed to retrieve decode output formats: " << result << '\n';
 		return;
 	}
-
+	videoFormats = formats;
 	/*std::cout << "\n===== H.264 Decode Output Formats =====\n";
 
 	for (const auto& format : formats)

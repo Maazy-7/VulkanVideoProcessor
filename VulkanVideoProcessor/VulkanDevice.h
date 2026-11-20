@@ -104,13 +104,13 @@ public:
 	VkSampler getShadowMapSampler() const;
 	void queryH264DecodeCapabilities(VkVideoDecodeH264ProfileInfoKHR& h264Profile, VkVideoProfileInfoKHR& videoProfile,
 		VkVideoDecodeCapabilitiesKHR& decodeCapabilities, VkVideoCapabilitiesKHR& videoCapabilities) const;
+	void queryH264DecodeFormats(const VkVideoProfileInfoKHR& videoProfile, VkVideoProfileListInfoKHR& profileListInfo, 
+		std::vector<VkVideoFormatPropertiesKHR>& videoFormats) const;
 
 private:
 
 	QueueFamilyIndices findQueueIndices(VkPhysicalDevice dev);
 	bool checkDeviceExtensionSupport(VkPhysicalDevice device, const std::vector<const char*>& requiredExtensions) const;
-	
-	void queryH264DecodeFormats(const VkVideoProfileInfoKHR& videoProfile) const;
 
 	void createVkInstance();
 	void setupDebugMessenger();
