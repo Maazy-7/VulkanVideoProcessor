@@ -42,12 +42,13 @@ VideoDecoder::VideoDecoder(VulkanDevice& device)
 	//1920 x 1088 res for now
 	m_outputImage.emplace(m_vulkanDevice, 1920, 1088, selectedFormat.format, selectedFormat.imageTiling,
 		VK_IMAGE_USAGE_VIDEO_DECODE_DST_BIT_KHR | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-		VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, selectedFormat.imageCreateFlags, &profileListInfo);
+		VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, selectedFormat.imageCreateFlags, &profileListInfo, true);
 	for (size_t i = 0; i < videoCapabilities.maxDpbSlots; i++)
 	{
 		m_dpbImages.emplace_back(m_vulkanDevice, 1920, 1088, selectedFormat.format, selectedFormat.imageTiling,
 			VK_IMAGE_USAGE_VIDEO_DECODE_DPB_BIT_KHR, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, selectedFormat.imageCreateFlags, &profileListInfo);
 	}
+	
 }
 
 VideoDecoder::~VideoDecoder()

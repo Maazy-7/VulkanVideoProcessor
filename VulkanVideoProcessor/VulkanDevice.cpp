@@ -512,13 +512,23 @@ void VulkanDevice::createDevice()
 	VkPhysicalDeviceFeatures physicalDeviceFeatures{};
 	physicalDeviceFeatures.samplerAnisotropy = VK_TRUE;
 
+	//enabling image sampler sion for YCbCr formats
+	VkPhysicalDeviceVulkan11Features physicalDeviceVulkan11Features{};
+	physicalDeviceVulkan11Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
+	physicalDeviceVulkan11Features.samplerYcbcrConversion = VK_TRUE;
+	
+	VkPhysicalDeviceFeatures2 physicalDeviceFeatures2{};
+	physicalDeviceFeatures2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+	physicalDeviceFeatures2.features = physicalDeviceFeatures;
+	physicalDeviceFeatures2.pNext = &physicalDeviceVulkan11Features;
+
 	VkDeviceCreateInfo devCreateInfo = {};
 	devCreateInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
 	devCreateInfo.queueCreateInfoCount = static_cast<uint32_t>(qCreateInfo.size());
 	devCreateInfo.pQueueCreateInfos = qCreateInfo.data();
 	devCreateInfo.enabledExtensionCount = static_cast<uint32_t>(m_deviceExtensions.size());
 	devCreateInfo.ppEnabledExtensionNames = m_deviceExtensions.data();
-	devCreateInfo.pNext = &physicalDeviceFeatures;
+	devCreateInfo.pNext = &physicalDeviceFeatures2;
 	if (vkCreateDevice(m_vkPhysicalDevice, &devCreateInfo, nullptr, &m_vkDevice) != VK_SUCCESS) 
 	{
 		throw std::runtime_error("Failed to create Vulkan device");
