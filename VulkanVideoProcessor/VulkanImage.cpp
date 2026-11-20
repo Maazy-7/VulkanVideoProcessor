@@ -15,8 +15,8 @@ VulkanImage::VulkanImage(VulkanImage&& other) noexcept
 	other.m_vkFormat = VK_FORMAT_UNDEFINED;
 }
 
-VulkanImage::VulkanImage(VulkanDevice& vulkanDevice, uint32_t width, uint32_t height, VkFormat format,
-	VkImageTiling imgTilling, VkImageUsageFlags imgUsage, VkMemoryPropertyFlags memoryPropertyFlags, VkImageCreateFlags imgCreateFlags, void* pNext)
+VulkanImage::VulkanImage(VulkanDevice& vulkanDevice, uint32_t width, uint32_t height, VkFormat format, VkImageTiling imgTilling, 
+	VkImageUsageFlags imgUsage, VkMemoryPropertyFlags memoryPropertyFlags, VkImageCreateFlags imgCreateFlags, void* pNext, bool useYcbcrConversionSampler)
 	:m_vulkanDevice(vulkanDevice), m_vkFormat(format)
 {
 	//creating vk image
@@ -66,36 +66,87 @@ VulkanImage::VulkanImage(VulkanDevice& vulkanDevice, uint32_t width, uint32_t he
 	imgViewCreateInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
 	imgViewCreateInfo.subresourceRange.baseMipLevel = 0;
 	imgViewCreateInfo.subresourceRange.levelCount = 1;
-	imgViewCreateInfo.subresourceRange.baseArrayLayer = 0;
+	imgViewCreateInfo.subresourceRange.baseArrayLayer = 0;	
 	imgViewCreateInfo.subresourceRange.layerCount = 1;
 
-	if (vkCreateImageView(m_vulkanDevice.getDevice(), &imgViewCreateInfo, nullptr, &m_vkImageView) != VK_SUCCESS) 
+	if (useYcbcrConversionSampler) //create different sampler including	ycbcr conversion sampler and attach to image view
 	{
-		throw std::runtime_error("failed to create Vulkan image view");
+		VkSamplerYcbcrConversionCreateInfo conversionInfo{};
+		conversionInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_CREATE_INFO;
+		conversionInfo.format = format;
+		conversionInfo.ycbcrModel = VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709;
+		conversionInfo.ycbcrRange = VK_SAMPLER_YCBCR_RANGE_ITU_NARROW;
+		conversionInfo.xChromaOffset = VK_CHROMA_LOCATION_MIDPOINT;
+		conversionInfo.yChromaOffset = VK_CHROMA_LOCATION_MIDPOINT;
+		conversionInfo.chromaFilter = VK_FILTER_LINEAR;
+		conversionInfo.forceExplicitReconstruction = VK_FALSE;
+
+		vkCreateSamplerYcbcrConversion(m_vulkanDevice.getDevice(), &conversionInfo, nullptr, &m_vkYcbcrConversionSampler);
+
+		VkSamplerYcbcrConversionInfo viewConversionInfo{};
+		viewConversionInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_INFO;
+		viewConversionInfo.conversion = m_vkYcbcrConversionSampler;
+
+		VkImageViewCreateInfo viewInfo{};
+		viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+		viewInfo.image = m_vkImage;
+		viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+		viewInfo.format = format;
+		viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+		viewInfo.subresourceRange.baseMipLevel = 0;
+		viewInfo.subresourceRange.levelCount = 1;
+		viewInfo.subresourceRange.baseArrayLayer = 0;
+		viewInfo.subresourceRange.layerCount = 1;
+		viewInfo.pNext = &viewConversionInfo;
+
+		if (vkCreateImageView(m_vulkanDevice.getDevice(), &viewInfo, nullptr, &m_vkImageView) != VK_SUCCESS)
+		{
+			throw std::runtime_error("failed to create Vulkan image view");
+		}
+
+		VkSamplerCreateInfo samplerInfo{};
+		samplerInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+		samplerInfo.magFilter = VK_FILTER_LINEAR;
+		samplerInfo.minFilter = VK_FILTER_LINEAR;
+		samplerInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+		samplerInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+		samplerInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+		samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+		samplerInfo.maxLod = 0.0f;
+		samplerInfo.pNext = &viewConversionInfo;
+
+		vkCreateSampler(m_vulkanDevice.getDevice(), &samplerInfo, nullptr, &m_vkSampler);
 	}
-
-	//creating vk sampler
-	VkSamplerCreateInfo samplerCreateInfo{};
-	samplerCreateInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-	samplerCreateInfo.magFilter = VK_FILTER_LINEAR;
-	samplerCreateInfo.minFilter = VK_FILTER_LINEAR;
-	samplerCreateInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-	samplerCreateInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-	samplerCreateInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-	samplerCreateInfo.anisotropyEnable = VK_TRUE;
-	samplerCreateInfo.maxAnisotropy = m_vulkanDevice.getPhysicalDeviceProperties().limits.maxSamplerAnisotropy;
-	samplerCreateInfo.borderColor = VK_BORDER_COLOR_INT_OPAQUE_BLACK;
-	samplerCreateInfo.unnormalizedCoordinates = VK_FALSE;
-	samplerCreateInfo.compareEnable = VK_FALSE;
-	samplerCreateInfo.compareOp = VK_COMPARE_OP_ALWAYS;
-	samplerCreateInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
-	samplerCreateInfo.mipLodBias = 0.f;
-	samplerCreateInfo.minLod = 0.f;
-	samplerCreateInfo.maxLod = VK_LOD_CLAMP_NONE;
-
-	if (vkCreateSampler(m_vulkanDevice.getDevice(), &samplerCreateInfo, nullptr, &m_vkSampler) != VK_SUCCESS) 
+	else 
 	{
-		throw std::runtime_error("failed to create Vulkan sampler");
+		if (vkCreateImageView(m_vulkanDevice.getDevice(), &imgViewCreateInfo, nullptr, &m_vkImageView) != VK_SUCCESS)
+		{
+			throw std::runtime_error("failed to create Vulkan image view");
+		}
+
+		//creating vk sampler
+		VkSamplerCreateInfo samplerCreateInfo{};
+		samplerCreateInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+		samplerCreateInfo.magFilter = VK_FILTER_LINEAR;
+		samplerCreateInfo.minFilter = VK_FILTER_LINEAR;
+		samplerCreateInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+		samplerCreateInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+		samplerCreateInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+		samplerCreateInfo.anisotropyEnable = VK_TRUE;
+		samplerCreateInfo.maxAnisotropy = m_vulkanDevice.getPhysicalDeviceProperties().limits.maxSamplerAnisotropy;
+		samplerCreateInfo.borderColor = VK_BORDER_COLOR_INT_OPAQUE_BLACK;
+		samplerCreateInfo.unnormalizedCoordinates = VK_FALSE;
+		samplerCreateInfo.compareEnable = VK_FALSE;
+		samplerCreateInfo.compareOp = VK_COMPARE_OP_ALWAYS;
+		samplerCreateInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+		samplerCreateInfo.mipLodBias = 0.f;
+		samplerCreateInfo.minLod = 0.f;
+		samplerCreateInfo.maxLod = VK_LOD_CLAMP_NONE;
+
+		if (vkCreateSampler(m_vulkanDevice.getDevice(), &samplerCreateInfo, nullptr, &m_vkSampler) != VK_SUCCESS)
+		{
+			throw std::runtime_error("failed to create Vulkan sampler");
+		}
 	}
 }
 
@@ -231,6 +282,7 @@ VulkanImage::~VulkanImage()
 {
 	if (m_vkSampler && m_ownsSampler) { vkDestroySampler(m_vulkanDevice.getDevice(), m_vkSampler, nullptr); }
 	vkDestroyImageView(m_vulkanDevice.getDevice(), m_vkImageView, nullptr);
+	if (m_vkYcbcrConversionSampler) { vkDestroySamplerYcbcrConversion(m_vulkanDevice.getDevice(), m_vkYcbcrConversionSampler, nullptr); }
 	vkDestroyImage(m_vulkanDevice.getDevice(), m_vkImage, nullptr);
 	vkFreeMemory(m_vulkanDevice.getDevice(), m_vkDeviceMemory, nullptr);
 }

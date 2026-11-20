@@ -14,7 +14,7 @@ public:
 
 	VulkanImage(VulkanDevice& vulkanDevice, uint32_t width, uint32_t height, VkFormat format, 
 		VkImageTiling imgTilling, VkImageUsageFlags imgUsage, VkMemoryPropertyFlags memoryPropertyFlags, 
-		VkImageCreateFlags imgCreateFlags, void* pNext = nullptr);
+		VkImageCreateFlags imgCreateFlags, void* pNext = nullptr, bool useYcbcrConversionSampler = false);
 	VulkanImage(VulkanDevice& vulkanDevice, uint32_t width, uint32_t height, VkFormat format,
 		VkImageTiling imgTilling, VkImageUsageFlags imgUsage, VkMemoryPropertyFlags memoryPropertyFlags, 
 		VkImageAspectFlagBits imgAspectFlags, bool useSampler = false, VkSampler sampler = VK_NULL_HANDLE);
@@ -35,10 +35,11 @@ public:
 
 private:
 	VulkanDevice& m_vulkanDevice;
-	VkImage m_vkImage;
+	VkImage m_vkImage = VK_NULL_HANDLE;
 	VkDeviceMemory m_vkDeviceMemory;
-	VkImageView m_vkImageView;
-	VkSampler m_vkSampler;
+	VkImageView m_vkImageView = VK_NULL_HANDLE;
+	VkSampler m_vkSampler = VK_NULL_HANDLE;
+	VkSamplerYcbcrConversion m_vkYcbcrConversionSampler = VK_NULL_HANDLE;
 	VkFormat m_vkFormat;
 	bool m_ownsSampler = true;//used to determine if vulkan image object owns the sample it was given
 	//image transition info stored to ensure the correct old layout/access/pipeline stage flags are used
