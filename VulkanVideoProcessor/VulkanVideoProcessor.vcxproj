@@ -155,6 +155,7 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="CodecParser.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="VideoDecoder.cpp" />
     <ClCompile Include="VideoFileReader.cpp" />
@@ -165,6 +166,7 @@
     <ClCompile Include="Window.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="CodecParser.h" />
     <ClInclude Include="util.h" />
     <ClInclude Include="VideoDecoder.h" />
     <ClInclude Include="VideoFileReader.h" />
