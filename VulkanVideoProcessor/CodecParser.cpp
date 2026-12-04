@@ -19,6 +19,16 @@ uint32_t H264BitstreamReader::readBit()
     return bit;
 }
 
+uint32_t H264BitstreamReader::readBitAt(uint32_t position) const
+{
+    if (position >= m_data.size() * 8) { throw std::runtime_error("Bitstream exhausted"); }
+
+    uint32_t byteIndex = position / 8;
+    uint32_t bitIndex = 7 - (position % 8);
+
+    return (m_data[byteIndex] >> bitIndex) & 1;
+}
+
 uint32_t H264BitstreamReader::readBits(uint32_t count)
 {
     if (count > 32) { throw std::runtime_error("Cannot read more than 32 bits"); }
@@ -57,9 +67,34 @@ int32_t H264BitstreamReader::readSE()
     return (codeNum % 2 == 0) ? -value : value;
 }
 
+uint32_t H264BitstreamReader::getBitPosition() const
+{
+    return m_bitPosition;
+}
+
 bool H264BitstreamReader::moreData() const
 {
     return m_bitPosition < m_data.size() * 8;
+}
+
+bool H264BitstreamReader::moreRBSPData() const
+{
+    if (m_bitPosition >= m_data.size() * 8) { return false; }
+
+    //if the remaining bits are exactly rbsp_trailing_bits, no syntax data remains.
+    if (readBitAt(m_bitPosition) != 1) { return true; }
+
+    for (uint32_t i = m_bitPosition + 1; i < m_data.size() * 8; i++) 
+    {
+        if (readBitAt(i) != 0) return true;
+    }
+
+    return false;
+}
+
+bool H264BitstreamReader::isByteAligned() const
+{
+    return (m_bitPosition % 8) == 0;
 }
 
 uint32_t H264Parser::findStartCode(const uint8_t* data, uint32_t size, uint32_t offset) 
@@ -444,4 +479,486 @@ H264Parser::H264VUI H264Parser::parseVUI(H264BitstreamReader& reader)
     }
 
     return vui;
+}
+
+H264Parser::H264PPS H264Parser::parsePPS(const std::vector<uint8_t>& rbsp, const H264SPS& sps)
+{
+    H264BitstreamReader reader(rbsp);
+    H264PPS pps{};
+
+    pps.picParameterSetId = reader.readUE();
+    pps.seqParameterSetId = reader.readUE();
+
+    if (pps.picParameterSetId > 255) {throw std::runtime_error("Invalid PPS ID"); }
+    if (pps.seqParameterSetId > 31) { throw std::runtime_error("Invalid SPS ID"); }
+
+    pps.entropyCodingModeFlag = reader.readBit();
+    pps.bottomFieldPicOrderInFramePresentFlag = reader.readBit();
+
+    pps.numSliceGroupsMinus1 = reader.readUE();
+
+    if (pps.numSliceGroupsMinus1 > 7) { throw std::runtime_error("Invalid num_slice_groups_minus1"); }
+
+    if (pps.numSliceGroupsMinus1 > 0) 
+    {
+        pps.sliceGroupMapType = reader.readUE();
+
+        if (pps.sliceGroupMapType > 6) { throw std::runtime_error("Invalid slice_group_map_type"); }
+
+        switch (pps.sliceGroupMapType) 
+        {
+        case 0: {
+            for (uint32_t i = 0; i <= pps.numSliceGroupsMinus1; i++) 
+            {
+                pps.runLengthMinus1.push_back(reader.readUE());
+            }
+            break;
+        }
+
+        case 1: {
+            //dispersed slice groups: no additional syntax elements.
+            break;
+        }
+
+        case 2: {
+            for (uint32_t i = 0; i < pps.numSliceGroupsMinus1; i++) 
+            {
+                pps.topLeft.push_back(reader.readUE());
+                pps.bottomRight.push_back(reader.readUE());
+            }
+            break;
+        }
+
+        case 3:
+        case 4:
+        case 5: {
+            pps.sliceGroupChangeDirectionFlag = reader.readBit();
+            pps.sliceGroupChangeRateMinus1 = reader.readUE();
+            break;
+        }
+
+        case 6: {
+            pps.picSizeInMapUnitsMinus1 = reader.readUE();
+
+            if (pps.picSizeInMapUnitsMinus1 > 1000000) { throw std::runtime_error("Invalid pic_size_in_map_units_minus1"); }
+
+            uint32_t numSliceGroups = pps.numSliceGroupsMinus1 + 1;
+            uint32_t bitsPerSliceGroupId = 0;
+
+            while ((1u << bitsPerSliceGroupId) < numSliceGroups) 
+            {
+                bitsPerSliceGroupId++;
+            }
+
+            for (uint32_t i = 0; i <= pps.picSizeInMapUnitsMinus1; i++) 
+            {
+                pps.sliceGroupId.push_back(reader.readBits(bitsPerSliceGroupId));
+            }
+            break;
+        }
+        }
+    }
+
+    pps.numRefIdxL0DefaultActiveMinus1 = reader.readUE();
+    pps.numRefIdxL1DefaultActiveMinus1 = reader.readUE();
+
+    pps.weightedPredFlag = reader.readBit();
+    pps.weightedBipredIdc = static_cast<uint8_t>(reader.readBits(2));
+
+    pps.picInitQpMinus26 = reader.readSE();
+    pps.picInitQsMinus26 = reader.readSE();
+    pps.chromaQpIndexOffset = reader.readSE();
+
+    pps.deblockingFilterControlPresentFlag = reader.readBit();
+    pps.constrainedIntraPredFlag = reader.readBit();
+    pps.redundantPicCntPresentFlag = reader.readBit();
+
+    //optional PPS extension
+    if (reader.moreRBSPData()) 
+    {
+        pps.transform8x8ModeFlag = reader.readBit();
+        pps.picScalingMatrixPresentFlag = reader.readBit();
+
+        if (pps.picScalingMatrixPresentFlag) 
+        {
+            uint32_t scalingListCount = 6;
+
+            if (pps.transform8x8ModeFlag) 
+            {
+                scalingListCount += (sps.chromaFormatIdc != 3) ? 2 : 6;
+            }
+
+            for (uint32_t i = 0; i < scalingListCount; i++) 
+            {
+                bool scalingListPresent = reader.readBit();
+                pps.picScalingListPresentFlag.push_back(scalingListPresent);
+
+                if (scalingListPresent) 
+                {
+                    uint32_t scalingListSize = (i < 6) ? 16 : 64;
+                    skipScalingList(reader, scalingListSize);
+                }
+            }
+        }
+
+        pps.secondChromaQpIndexOffset = reader.readSE();
+    }
+    else 
+    {
+        pps.secondChromaQpIndexOffset = pps.chromaQpIndexOffset;
+    }
+
+    return pps;
+}
+
+H264Parser::H264SliceHeader H264Parser::parseSliceHeader(const std::vector<uint8_t>& rbsp, const H264SPS& sps, const H264PPS& pps, uint8_t nalUnitType, uint8_t nalRefIdc)
+{
+    H264BitstreamReader reader(rbsp);
+    H264SliceHeader slice{};
+
+    slice.nalUnitType = nalUnitType;
+    slice.nalRefIdc = nalRefIdc;
+    slice.isIdr = (nalUnitType == 5);
+
+    //first macroblock in slice
+    slice.firstMbInSlice = reader.readUE();
+
+    //slice type
+    slice.sliceType = reader.readUE();
+
+    if (slice.sliceType > 9) { throw std::runtime_error("Invalid slice_type"); }
+
+    //PPS reference
+    slice.picParameterSetId = reader.readUE();
+
+    if (slice.picParameterSetId != pps.picParameterSetId) { throw std::runtime_error("Slice references unexpected PPS"); }
+
+    //separate colour plane
+    if (sps.separateColourPlaneFlag) 
+    {
+        slice.colourPlaneId = reader.readBits(2);
+    }
+
+    //frame number
+    uint32_t frameNumBits = sps.log2MaxFrameNumMinus4 + 4;
+    slice.frameNum = reader.readBits(frameNumBits);
+
+    //field picture flags
+    if (!sps.frameMbsOnlyFlag) 
+    {
+        slice.fieldPicFlag = reader.readBit();
+
+        if (slice.fieldPicFlag) 
+        {
+            slice.bottomFieldFlag = reader.readBit();
+        }
+    }
+
+    //IDR picture identifier
+    if (slice.isIdr) 
+    {
+        slice.idrPicId = reader.readUE();
+    }
+
+    // Picture order count
+    if (sps.picOrderCntType == 0) 
+    {
+        uint32_t pocBits = sps.log2MaxPicOrderCntLsbMinus4 + 4;
+        slice.picOrderCntLsb = reader.readBits(pocBits);
+
+        if (pps.bottomFieldPicOrderInFramePresentFlag && !slice.fieldPicFlag) 
+        {
+            slice.deltaPicOrderCntBottom = reader.readSE();
+        }
+    }
+    else if (sps.picOrderCntType == 1 && !sps.deltaPicOrderAlwaysZeroFlag) 
+    {
+        slice.deltaPicOrderCnt0 = reader.readSE();
+
+        if (pps.bottomFieldPicOrderInFramePresentFlag && !slice.fieldPicFlag) 
+        {
+            slice.deltaPicOrderCnt1 = reader.readSE();
+        }
+    }
+
+    //redundant picture count
+    if (pps.redundantPicCntPresentFlag) 
+    {
+        slice.redundantPicCnt = reader.readUE();
+    }
+
+    uint32_t normalizedSliceType = slice.sliceType % 5;
+
+    //direct spatial motion vector prediction (B slices only)
+    if (normalizedSliceType == 1) 
+    {
+        slice.directSpatialMvPredFlag = reader.readBit();
+    }
+
+    //reference index overrides
+    if (normalizedSliceType == 0 || normalizedSliceType == 1 || normalizedSliceType == 3) 
+    {
+        slice.numRefIdxActiveOverrideFlag = reader.readBit();
+
+        if (slice.numRefIdxActiveOverrideFlag) 
+        {
+            slice.numRefIdxL0ActiveMinus1 = reader.readUE();
+
+            if (normalizedSliceType == 1) 
+            {
+                slice.numRefIdxL1ActiveMinus1 = reader.readUE();
+            }
+        }
+        else 
+        {
+            slice.numRefIdxL0ActiveMinus1 = pps.numRefIdxL0DefaultActiveMinus1;
+
+            if (normalizedSliceType == 1) 
+            {
+                slice.numRefIdxL1ActiveMinus1 = pps.numRefIdxL1DefaultActiveMinus1;
+            }
+        }
+    }
+    else 
+    {
+        slice.numRefIdxL0ActiveMinus1 = pps.numRefIdxL0DefaultActiveMinus1;
+        slice.numRefIdxL1ActiveMinus1 = pps.numRefIdxL1DefaultActiveMinus1;
+    }
+
+    if (slice.numRefIdxL0ActiveMinus1 > 31 || slice.numRefIdxL1ActiveMinus1 > 31) { throw std::runtime_error("Invalid active reference count"); }
+
+    //reference picture list modifications
+    if (normalizedSliceType != 2 && normalizedSliceType != 4) 
+    {
+        slice.refPicListModificationFlagL0 = reader.readBit();
+
+        if (slice.refPicListModificationFlagL0) 
+        {
+            skipRefPicListModification(reader);
+        }
+
+        if (normalizedSliceType == 1) 
+        {
+            slice.refPicListModificationFlagL1 = reader.readBit();
+
+            if (slice.refPicListModificationFlagL1) 
+            {
+                skipRefPicListModification(reader);
+            }
+        }
+    }
+
+    //prediction weight table
+    bool weightedPred = pps.weightedPredFlag && (normalizedSliceType == 0 || normalizedSliceType == 3);
+    bool weightedBipred = pps.weightedBipredIdc == 1 && normalizedSliceType == 1;
+
+    if (weightedPred || weightedBipred) 
+    {
+        skipPredWeightTable(reader, sps, normalizedSliceType, slice.numRefIdxL0ActiveMinus1, slice.numRefIdxL1ActiveMinus1);
+    }
+
+    //decoded reference picture marking
+    if (nalRefIdc != 0) 
+    {
+        slice.decRefPicMarking = parseDecRefPicMarking(reader, slice.isIdr);
+    }
+
+    //CABAC initialization
+    if (pps.entropyCodingModeFlag && normalizedSliceType != 2 && normalizedSliceType != 4) 
+    {
+        slice.cabacInitIdc = reader.readUE();
+
+        if (slice.cabacInitIdc > 2) { throw std::runtime_error("Invalid cabac_init_idc"); }
+    }
+
+    //slice quantization parameter
+    slice.sliceQpDelta = reader.readSE();
+
+    //SP/SI slice-specific syntax
+    if (normalizedSliceType == 3 || normalizedSliceType == 4) 
+    {
+        if (normalizedSliceType == 3) 
+        {
+            reader.readBit();//sp_for_switch_flag
+        }
+
+        reader.readSE();//slice_qs_delta
+    }
+
+    //deblocking filter configuration
+    if (pps.deblockingFilterControlPresentFlag)
+    {
+        slice.disableDeblockingFilterIdc = reader.readUE();
+
+        if (slice.disableDeblockingFilterIdc > 2) { throw std::runtime_error("Invalid disable_deblocking_filter_idc"); }
+
+        if (slice.disableDeblockingFilterIdc != 1)
+        {
+            slice.sliceAlphaC0OffsetDiv2 = reader.readSE();
+            slice.sliceBetaOffsetDiv2 = reader.readSE();
+        }
+    }
+
+    //record the end of the ordinary slice-header syntax.
+    slice.headerBitSize = reader.getBitPosition();
+    
+    std::cout << "CABAC Enabled: " << pps.entropyCodingModeFlag << '\n';
+    std::cout << "Before Alignment: " << reader.getBitPosition() << '\n';
+    std::cout << "Is Byte Aligned: " << reader.isByteAligned() << '\n';
+
+    //CABAC alignment
+    if (pps.entropyCodingModeFlag) 
+    {
+        std::cout << "Entering CABAC Alignment\n";
+        parseCabacAlignment(reader);
+    }
+
+    //record the beginning of slice data.
+    slice.sliceDataBitOffset = reader.getBitPosition();
+    std::cout << "After Alignment: " << reader.getBitPosition() << '\n';
+
+    return slice;
+}
+
+void H264Parser::skipRefPicListModification(H264BitstreamReader& reader)
+{
+    for (uint32_t i = 0; i < 64; i++) 
+    {
+        uint32_t modificationOfPicNumsIdc = reader.readUE();
+
+        if (modificationOfPicNumsIdc == 3) { return; }
+
+        if (modificationOfPicNumsIdc == 0 || modificationOfPicNumsIdc == 1)
+        {
+            reader.readUE(); //abs_diff_pic_num_minus1
+        }
+        else if (modificationOfPicNumsIdc == 2) 
+        {
+            reader.readUE(); //long_term_pic_num
+        }
+        else 
+        {
+            throw std::runtime_error("Invalid modification_of_pic_nums_idc");
+        }
+    }
+
+    throw std::runtime_error("Reference list modification loop exceeded limit");
+}
+
+H264Parser::H264DecRefPicMarking H264Parser::parseDecRefPicMarking(H264BitstreamReader& reader, bool idr)
+{
+    H264DecRefPicMarking marking{};
+
+    if (idr) 
+    {
+        marking.noOutputOfPriorPicsFlag = reader.readBit();
+        marking.longTermReferenceFlag = reader.readBit();
+    }
+    else 
+    {
+        marking.adaptiveRefPicMarkingModeFlag = reader.readBit();
+
+        if (marking.adaptiveRefPicMarkingModeFlag) 
+        {
+            while (true) 
+            {
+                H264MemoryManagementOperation operation{};
+                operation.operation = reader.readUE();
+
+                if (operation.operation == 0) { break; }
+
+                switch (operation.operation) 
+                {
+                case 1:
+                    operation.differenceOfPicNumsMinus1 = reader.readUE();
+                    break;
+                case 2:
+                    operation.longTermPicNum = reader.readUE();
+                    break;
+                case 3:
+                    operation.differenceOfPicNumsMinus1 = reader.readUE();
+                    operation.longTermFrameIdx = reader.readUE();
+                    break;
+                case 4:
+                    operation.maxLongTermFrameIdxPlus1 = reader.readUE();
+                    break;
+                case 5:
+                    break;
+                case 6:
+                    operation.longTermFrameIdx = reader.readUE();
+                    break;
+                default:
+                    throw std::runtime_error("Invalid memory management control operation");
+                }
+                marking.operations.push_back(operation);
+            }
+        }
+    }
+    return marking;
+}
+
+void H264Parser::skipPredWeightTable(H264BitstreamReader& reader, const H264SPS& sps, uint32_t sliceType, uint32_t numRefIdxL0ActiveMinus1, uint32_t numRefIdxL1ActiveMinus1)
+{
+    uint32_t lumaLog2WeightDenom = reader.readUE();
+
+    if (lumaLog2WeightDenom > 7) { throw std::runtime_error("Invalid luma_log2_weight_denom"); }
+
+    uint32_t chromaArrayType = sps.separateColourPlaneFlag ? 0 : sps.chromaFormatIdc;
+
+    if (chromaArrayType != 0) 
+    {
+        uint32_t chromaLog2WeightDenom = reader.readUE();
+
+        if (chromaLog2WeightDenom > 7) { throw std::runtime_error("Invalid chroma_log2_weight_denom"); }
+    }
+
+    auto skipWeight = [&]() {
+        bool lumaWeightFlag = reader.readBit();
+
+        if (lumaWeightFlag) 
+        {
+            reader.readSE();//luma_weight
+            reader.readSE();//luma_offset
+        }
+
+        if (chromaArrayType != 0) 
+        {
+            bool chromaWeightFlag = reader.readBit();
+
+            if (chromaWeightFlag) 
+            {
+                for (uint32_t i = 0; i < 2; i++) 
+                {
+                    reader.readSE();//chroma_weight
+                    reader.readSE();//chroma_offset
+                }
+            }
+        }
+        };
+
+    if (numRefIdxL0ActiveMinus1 > 31 || numRefIdxL1ActiveMinus1 > 31) { throw std::runtime_error("Invalid active reference count"); }
+
+    for (uint32_t i = 0; i <= numRefIdxL0ActiveMinus1; i++) 
+    {
+        skipWeight();
+    }
+
+    if (sliceType == 1) 
+    { //B slice
+        for (uint32_t i = 0; i <= numRefIdxL1ActiveMinus1; i++) 
+        {
+            skipWeight();
+        }
+    }
+}
+
+void H264Parser::parseCabacAlignment(H264BitstreamReader& reader)
+{
+    while (!reader.isByteAligned()) 
+    {
+        if (reader.readBit() != 1) 
+        {
+            throw std::runtime_error("Invalid CABAC alignment bit");
+        }
+    }
 }

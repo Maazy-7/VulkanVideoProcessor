@@ -11,11 +11,15 @@ public:
     explicit H264BitstreamReader(const std::vector<uint8_t>& data);
 
     uint32_t readBit();
+    uint32_t readBitAt(uint32_t position) const;
     uint32_t readBits(uint32_t count);
     uint32_t readUE();
     int32_t readSE();
+    uint32_t getBitPosition() const;
 
     bool moreData() const;
+    bool moreRBSPData() const;
+    bool isByteAligned() const;
 
 private:
     std::vector<uint8_t> m_data;
@@ -133,6 +137,120 @@ namespace H264Parser
         H264VUI vui{};
     };
 
+    struct H264PPS 
+    {
+        uint32_t picParameterSetId = 0;
+        uint32_t seqParameterSetId = 0;
+
+        bool entropyCodingModeFlag = false;
+        bool bottomFieldPicOrderInFramePresentFlag = false;
+
+        uint32_t numSliceGroupsMinus1 = 0;
+        uint32_t sliceGroupMapType = 0;
+
+        std::vector<uint32_t> runLengthMinus1;
+        std::vector<uint32_t> topLeft;
+        std::vector<uint32_t> bottomRight;
+
+        bool sliceGroupChangeDirectionFlag = false;
+        uint32_t sliceGroupChangeRateMinus1 = 0;
+        uint32_t picSizeInMapUnitsMinus1 = 0;
+        std::vector<uint32_t> sliceGroupId;
+
+        uint32_t numRefIdxL0DefaultActiveMinus1 = 0;
+        uint32_t numRefIdxL1DefaultActiveMinus1 = 0;
+
+        bool weightedPredFlag = false;
+        uint8_t weightedBipredIdc = 0;
+
+        int32_t picInitQpMinus26 = 0;
+        int32_t picInitQsMinus26 = 0;
+        int32_t chromaQpIndexOffset = 0;
+
+        bool deblockingFilterControlPresentFlag = false;
+        bool constrainedIntraPredFlag = false;
+        bool redundantPicCntPresentFlag = false;
+
+        //PPS extension
+        bool transform8x8ModeFlag = false;
+        bool picScalingMatrixPresentFlag = false;
+        std::vector<bool> picScalingListPresentFlag;
+        int32_t secondChromaQpIndexOffset = 0;
+    };
+
+    struct H264MemoryManagementOperation 
+    {
+        uint32_t operation = 0;
+        uint32_t differenceOfPicNumsMinus1 = 0;
+        uint32_t longTermPicNum = 0;
+        uint32_t longTermFrameIdx = 0;
+        uint32_t maxLongTermFrameIdxPlus1 = 0;
+    };
+
+    struct H264DecRefPicMarking 
+    {
+        bool noOutputOfPriorPicsFlag = false;
+        bool longTermReferenceFlag = false;
+        bool adaptiveRefPicMarkingModeFlag = false;
+        std::vector<H264MemoryManagementOperation> operations;
+    };
+
+    struct H264SliceHeader 
+    {
+        uint32_t firstMbInSlice = 0;
+        uint32_t sliceType = 0;
+        uint32_t picParameterSetId = 0;
+
+        uint32_t colourPlaneId = 0;
+        uint32_t frameNum = 0;
+
+        bool fieldPicFlag = false;
+        bool bottomFieldFlag = false;
+
+        uint32_t idrPicId = 0;
+
+        uint32_t picOrderCntLsb = 0;
+        int32_t deltaPicOrderCntBottom = 0;
+        int32_t deltaPicOrderCnt0 = 0;
+        int32_t deltaPicOrderCnt1 = 0;
+
+        //reference index configuration
+        bool numRefIdxActiveOverrideFlag = false;
+        uint32_t numRefIdxL0ActiveMinus1 = 0;
+        uint32_t numRefIdxL1ActiveMinus1 = 0;
+
+        //reference list modifications
+        bool refPicListModificationFlagL0 = false;
+        bool refPicListModificationFlagL1 = false;
+
+        //reference picture marking
+        bool noOutputOfPriorPicsFlag = false;
+        bool longTermReferenceFlag = false;
+        bool adaptiveRefPicMarkingModeFlag = false;
+
+        //CABAC and quantization
+        uint32_t cabacInitIdc = 0;
+        int32_t sliceQpDelta = 0;
+
+        //deblocking
+        uint32_t disableDeblockingFilterIdc = 0;
+        int32_t sliceAlphaC0OffsetDiv2 = 0;
+        int32_t sliceBetaOffsetDiv2 = 0;
+
+        //other flags
+        bool directSpatialMvPredFlag = false;
+        uint32_t redundantPicCnt = 0;
+
+        uint32_t headerBitSize = 0;
+        uint32_t sliceDataBitOffset = 0;
+
+        bool isIdr = false;
+        uint8_t nalRefIdc = 0;
+        uint8_t nalUnitType = 0;
+
+        H264DecRefPicMarking decRefPicMarking;
+    };
+
     uint32_t findStartCode(const uint8_t* data, uint32_t size, uint32_t offset);
     std::vector<uint8_t> extractRBSP(const uint8_t* data, uint32_t size);
     std::vector<H264NALUnit> parseNALUnits(const uint8_t* data, uint32_t size);
@@ -140,4 +258,10 @@ namespace H264Parser
     H264SPS parseSPS(const std::vector<uint8_t>& rbsp);
     void skipHRDParameters(H264BitstreamReader& reader);
     H264VUI parseVUI(H264BitstreamReader& reader);
+    H264PPS parsePPS(const std::vector<uint8_t>& rbsp, const H264SPS& sps);
+    H264SliceHeader parseSliceHeader(const std::vector<uint8_t>& rbsp, const H264SPS& sps, const H264PPS& pps, uint8_t nalUnitType, uint8_t nalRefIdc);
+    void skipRefPicListModification(H264BitstreamReader& reader);
+    H264DecRefPicMarking parseDecRefPicMarking(H264BitstreamReader& reader, bool idr);
+    void skipPredWeightTable(H264BitstreamReader& reader, const H264SPS& sps, uint32_t sliceType, uint32_t numRefIdxL0ActiveMinus1, uint32_t numRefIdxL1ActiveMinus1);
+    void parseCabacAlignment(H264BitstreamReader& reader);
 }
