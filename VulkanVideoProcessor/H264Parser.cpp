@@ -1,4 +1,4 @@
-#include "CodecParser.h"
+#include "H264Parser.h"
 
 H264BitstreamReader::H264BitstreamReader(const std::vector<uint8_t>& data)
     : m_data(data)
@@ -97,7 +97,15 @@ bool H264BitstreamReader::isByteAligned() const
     return (m_bitPosition % 8) == 0;
 }
 
-uint32_t H264Parser::findStartCode(const uint8_t* data, uint32_t size, uint32_t offset) 
+H264Parser::H264Parser()
+{
+}
+
+H264Parser::~H264Parser()
+{
+}
+
+uint32_t H264Parser::findStartCode(const uint8_t* data, uint32_t size, uint32_t offset)
 {
     for (uint32_t i = offset; i + 2 < size; i++) 
     {
@@ -125,7 +133,7 @@ std::vector<uint8_t> H264Parser::extractRBSP(const uint8_t* data, uint32_t size)
     return rbsp;
 }
 
-std::vector<H264Parser::H264NALUnit> H264Parser::parseNALUnits(const uint8_t* data, uint32_t size) 
+std::vector<H264NALUnit> H264Parser::parseNALUnits(const uint8_t* data, uint32_t size) 
 {
     std::vector<H264NALUnit> nalUnits;
 
@@ -173,7 +181,7 @@ void H264Parser::skipScalingList(H264BitstreamReader& reader, uint32_t size)
     }
 }
 
-H264Parser::H264SPS H264Parser::parseSPS(const std::vector<uint8_t>& rbsp)
+H264SPS H264Parser::parseSPS(const std::vector<uint8_t>& rbsp)
 {
     H264BitstreamReader reader(rbsp);
     H264SPS sps{};
@@ -376,7 +384,7 @@ void H264Parser::skipHRDParameters(H264BitstreamReader& reader)
     reader.readBits(5);//time_offset_length
 }
 
-H264Parser::H264VUI H264Parser::parseVUI(H264BitstreamReader& reader)
+H264VUI H264Parser::parseVUI(H264BitstreamReader& reader)
 {
     H264VUI vui{};
 
@@ -481,7 +489,7 @@ H264Parser::H264VUI H264Parser::parseVUI(H264BitstreamReader& reader)
     return vui;
 }
 
-H264Parser::H264PPS H264Parser::parsePPS(const std::vector<uint8_t>& rbsp, const H264SPS& sps)
+H264PPS H264Parser::parsePPS(const std::vector<uint8_t>& rbsp, const H264SPS& sps)
 {
     H264BitstreamReader reader(rbsp);
     H264PPS pps{};
@@ -611,7 +619,7 @@ H264Parser::H264PPS H264Parser::parsePPS(const std::vector<uint8_t>& rbsp, const
     return pps;
 }
 
-H264Parser::H264SliceHeader H264Parser::parseSliceHeader(const std::vector<uint8_t>& rbsp, const H264SPS& sps, const H264PPS& pps, uint8_t nalUnitType, uint8_t nalRefIdc)
+H264SliceHeader H264Parser::parseSliceHeader(const std::vector<uint8_t>& rbsp, const H264SPS& sps, const H264PPS& pps, uint8_t nalUnitType, uint8_t nalRefIdc)
 {
     H264BitstreamReader reader(rbsp);
     H264SliceHeader slice{};
@@ -845,7 +853,7 @@ void H264Parser::skipRefPicListModification(H264BitstreamReader& reader)
     throw std::runtime_error("Reference list modification loop exceeded limit");
 }
 
-H264Parser::H264DecRefPicMarking H264Parser::parseDecRefPicMarking(H264BitstreamReader& reader, bool idr)
+H264DecRefPicMarking H264Parser::parseDecRefPicMarking(H264BitstreamReader& reader, bool idr)
 {
     H264DecRefPicMarking marking{};
 
