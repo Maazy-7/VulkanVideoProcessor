@@ -39,7 +39,10 @@
     <ClCompile Include="VideoFileReader.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="CodecParser.cpp">
+    <ClCompile Include="H264Parser.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="H264POCTracker.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>
@@ -68,7 +71,10 @@
     <ClInclude Include="VideoFileReader.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="CodecParser.h">
+    <ClInclude Include="H264Parser.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="H264POCTracker.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>
