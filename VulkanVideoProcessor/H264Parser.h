@@ -4,6 +4,10 @@
 #include <vector>
 #include <stdexcept>
 #include <iostream>
+#include <unordered_map>
+#include <optional>
+
+#include "VideoFileReader.h"
 
 class H264BitstreamReader
 {
@@ -249,6 +253,26 @@ struct H264SliceHeader
     H264DecRefPicMarking decRefPicMarking;
 };
 
+struct H264Slice 
+{
+    H264SliceHeader header;
+    uint32_t offset = 0;
+    uint32_t size = 0;
+};
+
+struct H264Picture 
+{
+    uint32_t spsId = 0;
+    uint32_t ppsId = 0;
+
+    int64_t pts = 0;
+    int64_t dts = 0;
+    int64_t duration = 0;
+
+    std::vector<H264Slice> slices;
+    std::vector<uint8_t> bitstream;
+};
+
 class H264Parser 
 {
 public:
@@ -269,4 +293,9 @@ public:
     H264DecRefPicMarking parseDecRefPicMarking(H264BitstreamReader& reader, bool idr);
     void skipPredWeightTable(H264BitstreamReader& reader, const H264SPS& sps, uint32_t sliceType, uint32_t numRefIdxL0ActiveMinus1, uint32_t numRefIdxL1ActiveMinus1);
     void parseCabacAlignment(H264BitstreamReader& reader);
+    std::optional<H264Picture> parsePicture(const AVPacket* packet);
+
+private:
+    std::unordered_map<uint32_t, H264SPS> m_spsMap;
+    std::unordered_map<uint32_t, H264PPS> m_ppsMap;
 };

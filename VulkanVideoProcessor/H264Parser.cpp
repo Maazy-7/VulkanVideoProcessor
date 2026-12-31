@@ -970,3 +970,70 @@ void H264Parser::parseCabacAlignment(H264BitstreamReader& reader)
         }
     }
 }
+
+std::optional<H264Picture> H264Parser::parsePicture(const AVPacket* packet) 
+{
+    H264Picture picture{};
+
+    picture.pts = packet->pts;
+    picture.dts = packet->dts;
+    picture.duration = packet->duration;
+
+    std::vector<H264NALUnit> nalUnits = parseNALUnits(packet->data, packet->size);
+
+    for (const H264NALUnit& nal : nalUnits) 
+    {
+        uint32_t startCodeSize = packet->data[nal.offset + 2] == 1 ? 3 : 4;
+        uint32_t payloadOffset = nal.offset + startCodeSize + 1;
+        uint32_t payloadSize = nal.size - startCodeSize - 1;
+
+        std::vector<uint8_t> rbsp = extractRBSP(packet->data + payloadOffset, payloadSize);
+
+        if (nal.type == 7) 
+        {
+            H264SPS sps = parseSPS(rbsp);
+            m_spsMap[sps.spsId] = sps;
+        }
+        else if (nal.type == 8) 
+        {
+            H264BitstreamReader reader(rbsp);
+
+            reader.readUE();
+            uint32_t spsId = reader.readUE();
+
+            const H264SPS& sps = m_spsMap.at(spsId);
+
+            H264PPS pps = parsePPS(rbsp, sps);
+            m_ppsMap[pps.picParameterSetId] = pps;
+        }
+        else if (nal.type == 1 || nal.type == 5) 
+        {
+            H264BitstreamReader reader(rbsp);
+
+            reader.readUE();
+            reader.readUE();
+
+            uint32_t ppsId = reader.readUE();
+
+            const H264PPS& pps = m_ppsMap.at(ppsId);
+            const H264SPS& sps = m_spsMap.at(pps.seqParameterSetId);
+
+            H264Slice slice{};
+
+            slice.header = parseSliceHeader(rbsp, sps, pps, nal.type, nal.nalRefIdc);
+            slice.offset = static_cast<uint32_t>(picture.bitstream.size());
+            slice.size = nal.size;
+
+            picture.spsId = pps.seqParameterSetId;
+            picture.ppsId = ppsId;
+
+            picture.bitstream.insert(picture.bitstream.end(), packet->data + nal.offset, packet->data + nal.offset + nal.size);
+
+            picture.slices.push_back(std::move(slice));
+        }
+    }
+
+    if (picture.slices.empty()) { return std::nullopt; }
+
+    return picture;
+}
