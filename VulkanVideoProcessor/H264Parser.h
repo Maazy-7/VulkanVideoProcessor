@@ -269,6 +269,9 @@ struct H264Picture
     int64_t dts = 0;
     int64_t duration = 0;
 
+    int32_t topFieldOrderCnt = 0;
+    int32_t bottomFieldOrderCnt = 0;
+
     std::vector<H264Slice> slices;
     std::vector<uint8_t> bitstream;
 };
@@ -294,6 +297,7 @@ public:
     void skipPredWeightTable(H264BitstreamReader& reader, const H264SPS& sps, uint32_t sliceType, uint32_t numRefIdxL0ActiveMinus1, uint32_t numRefIdxL1ActiveMinus1);
     void parseCabacAlignment(H264BitstreamReader& reader);
     std::optional<H264Picture> parsePicture(const AVPacket* packet);
+    const H264SPS& getSPS(uint32_t id) const;
 
 private:
     std::unordered_map<uint32_t, H264SPS> m_spsMap;

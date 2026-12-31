@@ -1037,3 +1037,8 @@ std::optional<H264Picture> H264Parser::parsePicture(const AVPacket* packet)
 
     return picture;
 }
+
+const H264SPS& H264Parser::getSPS(uint32_t id) const 
+{
+    return m_spsMap.at(id);
+}
